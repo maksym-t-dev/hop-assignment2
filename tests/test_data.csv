@@ -1,6 +1,6 @@
-order_id,name,length_cm,width_cm,height_cm,weight_kg,quantity,order_date,order_time
-ORD-001,Base Plate A,150.0,120.0,40.0,35.0,3,2025-05-10,08:30
-ORD-002,Gear Shaft B,180.0,80.0,60.0,28.0,4,2025-05-10,10:15
-ORD-003,Bearing Housing C,110.0,100.0,90.0,22.0,5,2025-05-10,14:20
-ORD-004,Steel Flange D,95.0,95.0,35.0,18.5,4,2025-05-10,16:45
-ORD-005,Heavy Bracket E,200.0,140.0,50.0,45.0,2,2025-05-11,09:10
+Part, Dimensions, Weight, Quantity, Date_Time
+Base Plate A, 150x120x40, 35.0, 3, 2025-05-10 08:30:00
+Gear Shaft B, 180x80x60, 28.0, 4, 2025-05-10 10:15:00
+Bearing Housing C, 110x100x90, 22.0, 5, 2025-05-10 14:20:00
+Steel Flange D, 95x95x35, 18.5, 4, 2025-05-10 16:45:00
+Heavy Bracket E, 200x140x50, 45.0, 2, 2025-05-11 09:10:00
