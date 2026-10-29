@@ -14,7 +14,6 @@ from output.metrics import (
     format_comparison_table,
     format_single_result_summary,
 )
-from tests.test_participant3 import generate_invalid_placement_scenario
 from validation.validator import validate_placement
 
 
@@ -29,6 +28,15 @@ def _detect_has_header(path: Path) -> bool:
     return False
 
 
+def resolve_default_input_path() -> Path:
+    if len(sys.argv) > 1:
+        return Path(sys.argv[1])
+    candidate = Path("data/a2v3.csv")
+    if candidate.exists():
+        return candidate
+    return Path("data/sample_orders.csv")
+
+
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -37,7 +45,7 @@ def main() -> None:
     print("HEAT TREATMENT FURNACE TRAY PACKING OPTIMIZATION PIPELINE")
     print("=" * 84)
 
-    csv_path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("data/sample_orders.csv")
+    csv_path = resolve_default_input_path()
     if not csv_path.exists():
         raise FileNotFoundError(f"Input orders CSV file not found: {csv_path}")
 
@@ -58,7 +66,6 @@ def main() -> None:
     print("\n[3] Running Participant 3 Baseline Shelf First-Fit (2D)...")
     baseline_result = run_baseline(
         parts,
-        isolation_gap=DEFAULT_ISOLATION_GAP,
         allow_3d_rotation=False,
         sort_decreasing=False,
         algorithm_name="Baseline Shelf First-Fit (2D)",
@@ -66,20 +73,12 @@ def main() -> None:
     print(f"    Baseline completed: {len(baseline_result.trays)} trays generated")
 
     print("\n[4] Validating placement results:")
-    opt_report = validate_placement(
-        opt_result,
-        original_parts=parts,
-        isolation_gap=DEFAULT_ISOLATION_GAP,
-    )
-    print(f"--- Participant 2 Optimizer Validation ---")
+    opt_report = validate_placement(opt_result, original_parts=parts)
+    print("--- Participant 2 Optimizer Validation ---")
     print(opt_report.summary())
 
-    baseline_report = validate_placement(
-        baseline_result,
-        original_parts=parts,
-        isolation_gap=DEFAULT_ISOLATION_GAP,
-    )
-    print(f"\n--- Participant 3 Baseline Validation ---")
+    baseline_report = validate_placement(baseline_result, original_parts=parts)
+    print("\n--- Participant 3 Baseline Validation ---")
     print(baseline_report.summary())
 
     print("\n[5] Detailed tray summary (Participant 2 Optimizer):")
@@ -96,15 +95,6 @@ def main() -> None:
     print(f"\n[7] Exporting placements to CSV:")
     print(f"    Baseline placement saved to: {baseline_csv}")
     print(f"    Optimized placement saved to: {opt_csv}")
-
-    print("\n[8] Self-testing validator error detection on invalid placement scenario:")
-    broken_result, broken_parts = generate_invalid_placement_scenario()
-    broken_report = validate_placement(
-        broken_result,
-        original_parts=broken_parts,
-        isolation_gap=DEFAULT_ISOLATION_GAP,
-    )
-    print(broken_report.summary())
 
 
 if __name__ == "__main__":

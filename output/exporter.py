@@ -5,56 +5,46 @@ from pathlib import Path
 
 from common.models import PlacementResult
 
-
-CSV_HEADERS = [
+CSV_HEADERS: list[str] = [
     "tray_id",
-    "order_date",
-    "half_day",
-    "part_id",
     "part_name",
-    "x_cm",
-    "y_cm",
-    "placed_width_cm",
-    "placed_length_cm",
-    "x_max_cm",
-    "y_max_cm",
-    "orientation",
-    "weight_kg",
-    "orig_length_cm",
-    "orig_width_cm",
-    "orig_height_cm",
+    "order_time",
+    "x",
+    "y",
 ]
 
 
-def write_output_csv(filename: str | Path, result: PlacementResult) -> bool:
-    output_path = Path(filename)
+def format_coordinate(value: float) -> str:
+    rounded = round(value)
+    if abs(value - rounded) < 1e-6:
+        return str(int(rounded))
+    formatted = f"{value:.4f}".rstrip("0").rstrip(".")
+    return formatted
+
+
+def write_output_csv(file_path: str | Path, result: PlacementResult) -> bool:
+    output_path = Path(file_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with output_path.open(mode="w", newline="", encoding="utf-8-sig") as csv_file:
+    with output_path.open(mode="w", newline="", encoding="utf-8") as csv_file:
         writer = csv.writer(csv_file, delimiter=",")
-        writer.writerow(CSV_HEADERS)
-
         for tray in result.trays:
+            tray_num = tray.shift_tray_id if tray.shift_tray_id > 0 else tray.id
             for placement in tray.placements:
                 part = placement.part
+                order_time = part.order_time_str
+                if not order_time and part.order_time is not None:
+                    order_time = part.order_time.strftime("%Y-%m-%d %H:%M:%S")
+                if not order_time:
+                    order_time = f"{part.order_date} 00:00:00"
+
                 writer.writerow(
                     [
-                        tray.id,
-                        part.order_date,
-                        part.half_day,
-                        part.id,
+                        tray_num,
                         part.name,
-                        f"{placement.x:.2f}",
-                        f"{placement.y:.2f}",
-                        f"{placement.placed_width:.2f}",
-                        f"{placement.placed_length:.2f}",
-                        f"{placement.x_max:.2f}",
-                        f"{placement.y_max:.2f}",
-                        placement.orientation_label,
-                        f"{part.weight:.2f}",
-                        f"{part.length:.2f}",
-                        f"{part.width:.2f}",
-                        f"{part.height:.2f}",
+                        order_time,
+                        format_coordinate(placement.x),
+                        format_coordinate(placement.y),
                     ]
                 )
 

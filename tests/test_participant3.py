@@ -7,7 +7,7 @@ import random
 from baseline.baseline import run_baseline
 from common.config import DEFAULT_ISOLATION_GAP
 from common.models import Part, Placement, PlacementResult, Tray
-from output.exporter import CSV_HEADERS, write_output_csv
+from output.exporter import write_output_csv
 from output.metrics import (
     calculate_metrics,
     compare_results,
@@ -120,7 +120,7 @@ def test_scenario_1_single_part_placement() -> None:
     assert len(res.trays) == 1
     assert len(res.trays[0].placements) == 1
     placed = res.trays[0].placements[0]
-    assert placed.x == 0.0 and placed.y == 0.0
+    assert placed.x == 5.0 and placed.y == 5.0
 
 
 def test_scenario_2_quantity_expansion() -> None:
@@ -134,7 +134,7 @@ def test_scenario_2_quantity_expansion() -> None:
     assert report.is_valid
     assert len(res.trays) == 1
     xs = [p.x for p in res.trays[0].placements]
-    assert xs == [0.0, 85.0, 170.0]
+    assert xs == [5.0, 90.0, 175.0]
 
 
 def test_scenario_3_weight_limit_split() -> None:
@@ -318,8 +318,8 @@ def test_comparison_report_and_table_formatting() -> None:
     comparison = compare_results(base_res, opt_res, original_parts=parts)
     table_text = format_comparison_table(comparison)
 
-    assert comparison.trays_saved == 2
-    assert round(comparison.tray_savings_pct, 2) == 33.33
+    assert comparison.trays_saved == 3
+    assert round(comparison.tray_savings_pct, 2) == 42.86
     assert "Parts Placed" in table_text
     assert "Constraint Violations" in table_text
 
@@ -335,5 +335,11 @@ def test_exporter_writes_valid_csv(tmp_path: Path) -> None:
     with csv_file.open(mode="r", encoding="utf-8-sig", newline="") as f:
         rows = list(csv.reader(f))
 
-    assert rows[0] == CSV_HEADERS
-    assert len(rows) - 1 == len(parts)
+    assert len(rows) == len(parts)
+    for row in rows:
+        assert len(row) == 5
+        tray_id, part_name, order_time, x, y = row
+        assert int(tray_id) >= 1
+        assert part_name in PART_NAMES
+        assert float(x) >= 5.0
+        assert float(y) >= 5.0

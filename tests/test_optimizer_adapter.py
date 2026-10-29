@@ -85,7 +85,7 @@ def test_convert_optimizer_trays_to_result_safe_coordinates() -> None:
     assert len(result.unplaced_parts) == 0
 
 
-def test_run_optimizer_continuous_tray_numbering_and_validation() -> None:
+def test_run_optimizer_shift_tray_numbering_and_validation() -> None:
     details = [
         {
             "order_id": "AM-1",
@@ -112,9 +112,13 @@ def test_run_optimizer_continuous_tray_numbering_and_validation() -> None:
     assert len(parts) == 2
     assert len(result.trays) == 2
     assert result.trays[0].id == 1
-    assert result.trays[1].id == 2
+    assert result.trays[1].id == 1
+    assert result.trays[0].shift_tray_id == 1
+    assert result.trays[1].shift_tray_id == 1
     assert result.trays[0].placements[0].tray_id == 1
-    assert result.trays[1].placements[0].tray_id == 2
+    assert result.trays[1].placements[0].tray_id == 1
+    assert result.trays[0].placements[0].shift_tray_id == 1
+    assert result.trays[1].placements[0].shift_tray_id == 1
 
     assert result.trays[0].group_key == ("2026-10-25", 1)
     assert result.trays[1].group_key == ("2026-10-25", 2)
