@@ -32,25 +32,63 @@ def detail_to_part(detail: dict) -> Part:
 
     order_date = "1970-01-01"
     half_day = 1
+    order_time_str = str(detail.get("order_time_str") or "")
+    order_time_dt: datetime | None = None
 
     order_time = detail.get("order_time")
     group = detail.get("group")
 
     if isinstance(order_time, datetime):
+        order_time_dt = order_time
         order_date = order_time.strftime("%Y-%m-%d")
         half_day = 1 if order_time.hour < 12 else 2
+        if not order_time_str:
+            order_time_str = order_time.strftime("%Y-%m-%d %H:%M:%S")
+    elif isinstance(order_time, str):
+        order_time_str = order_time
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+            try:
+                order_time_dt = datetime.strptime(order_time, fmt)
+                order_date = order_time_dt.strftime("%Y-%m-%d")
+                half_day = 1 if order_time_dt.hour < 12 else 2
+                order_time_str = order_time_dt.strftime("%Y-%m-%d %H:%M:%S")
+                break
+            except ValueError:
+                pass
+        if order_time_dt is None:
+            try:
+                dt = datetime.fromisoformat(order_time)
+                order_time_dt = dt
+                order_date = dt.strftime("%Y-%m-%d")
+                half_day = 1 if dt.hour < 12 else 2
+                order_time_str = dt.strftime("%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                pass
     elif group and "_" in str(group) and not str(group).startswith("unplaced"):
         group_str = str(group)
         date_part, period_part = group_str.rsplit("_", 1)
         order_date = date_part
         half_day = 1 if "AM" in period_part.upper() else 2
-    elif isinstance(order_time, str):
+
+    if not order_time_str and "@" in order_id and "#" in order_id:
         try:
-            dt = datetime.fromisoformat(order_time)
+            candidate = order_id.split("@", 1)[1].rsplit("#", 1)[0]
+            dt = datetime.strptime(candidate, "%Y-%m-%d %H:%M:%S")
+            order_time_dt = dt
             order_date = dt.strftime("%Y-%m-%d")
             half_day = 1 if dt.hour < 12 else 2
+            order_time_str = candidate
         except ValueError:
             pass
+
+    if not order_time_str and order_date:
+        hour = 8 if half_day == 1 else 14
+        order_time_str = f"{order_date} {hour:02d}:00:00"
+        if order_time_dt is None:
+            try:
+                order_time_dt = datetime.strptime(order_time_str, "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                pass
 
     return Part(
         id=order_id,
@@ -61,6 +99,8 @@ def detail_to_part(detail: dict) -> Part:
         weight=weight,
         order_date=order_date,
         half_day=half_day,
+        order_time_str=order_time_str,
+        order_time=order_time_dt,
     )
 
 
@@ -76,6 +116,7 @@ def convert_optimizer_trays_to_result(
 
     for tray in trays:
         tray_id = int(tray.get("number", 0))
+        shift_tray_id = int(tray.get("shift_tray_id", tray_id))
         dimensions = tray.get("dimensions", [TRAY_WIDTH, TRAY_LENGTH])
         max_width = float(dimensions[0])
         max_length = float(dimensions[1])
@@ -107,6 +148,7 @@ def convert_optimizer_trays_to_result(
                     orientation_label = label
                     break
 
+            p_shift_tray_id = int(p.get("shift_tray_id", shift_tray_id))
             tray_placements.append(
                 Placement(
                     part=part,
@@ -116,6 +158,7 @@ def convert_optimizer_trays_to_result(
                     placed_width=placed_width,
                     placed_length=placed_length,
                     orientation_label=orientation_label,
+                    shift_tray_id=p_shift_tray_id,
                 )
             )
 
@@ -132,6 +175,7 @@ def convert_optimizer_trays_to_result(
                 max_width=max_width,
                 max_length=max_length,
                 max_weight=MAX_TRAY_WEIGHT,
+                shift_tray_id=shift_tray_id,
             )
         )
 
@@ -162,7 +206,6 @@ def run_optimizer(
                 all_parts.append(part)
 
     all_raw_trays: list[dict] = []
-    next_tray_number = 1
 
     for group_key in sorted(grouped_details.keys()):
         if str(group_key).startswith("unplaced"):
@@ -173,11 +216,14 @@ def run_optimizer(
 
         trays = place_trays(list(group_details))
         if trays:
+            shift_tray_id = 1
             for tray in trays:
-                tray["number"] = next_tray_number
+                tray["number"] = shift_tray_id
+                tray["shift_tray_id"] = shift_tray_id
                 for p in tray.get("placements", []):
-                    p["tray_number"] = next_tray_number
-                next_tray_number += 1
+                    p["tray_number"] = shift_tray_id
+                    p["shift_tray_id"] = shift_tray_id
+                shift_tray_id += 1
                 all_raw_trays.append(tray)
 
     elapsed = time.perf_counter() - start_time

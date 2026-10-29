@@ -2,14 +2,19 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import datetime
 import time
 
 from common.config import (
     DEFAULT_ISOLATION_GAP,
+    EDGE_ISOLATION_MARGIN,
     FLOAT_TOLERANCE,
     MAX_TRAY_WEIGHT,
+    PART_ISOLATION_GAP,
     TRAY_LENGTH,
     TRAY_WIDTH,
+    USABLE_TRAY_LENGTH,
+    USABLE_TRAY_WIDTH,
 )
 from common.models import Part, Placement, PlacementResult, Tray
 
@@ -18,7 +23,7 @@ from common.models import Part, Placement, PlacementResult, Tray
 class _Shelf:
     y: float
     height: float
-    current_x: float = 0.0
+    current_x: float = EDGE_ISOLATION_MARGIN
 
 
 @dataclass
@@ -32,21 +37,25 @@ class _ShelfTrayState:
         placed_w: float,
         placed_l: float,
         orientation_label: str,
-        isolation_gap: float,
+        isolation_gap: float = PART_ISOLATION_GAP,
+        edge_margin: float = EDGE_ISOLATION_MARGIN,
     ) -> bool:
         if self.tray.total_weight + part.weight > self.tray.max_weight + FLOAT_TOLERANCE:
             return False
 
+        max_usable_w = self.tray.max_width - edge_margin
+        max_usable_l = self.tray.max_length - edge_margin
+
         if (
-            placed_w > self.tray.max_width + FLOAT_TOLERANCE
-            or placed_l > self.tray.max_length + FLOAT_TOLERANCE
+            edge_margin + placed_w > max_usable_w + FLOAT_TOLERANCE
+            or edge_margin + placed_l > max_usable_l + FLOAT_TOLERANCE
         ):
             return False
 
         for shelf in self.shelves:
-            x_pos = shelf.current_x if shelf.current_x == 0.0 else shelf.current_x + isolation_gap
+            x_pos = shelf.current_x + isolation_gap
             if (
-                x_pos + placed_w <= self.tray.max_width + FLOAT_TOLERANCE
+                x_pos + placed_w <= max_usable_w + FLOAT_TOLERANCE
                 and placed_l <= shelf.height + FLOAT_TOLERANCE
             ):
                 self.tray.placements.append(
@@ -58,29 +67,38 @@ class _ShelfTrayState:
                         placed_width=placed_w,
                         placed_length=placed_l,
                         orientation_label=orientation_label,
+                        shift_tray_id=self.tray.shift_tray_id,
                     )
                 )
                 shelf.current_x = round(x_pos + placed_w, 4)
                 return True
 
         if not self.shelves:
-            new_y = 0.0
+            new_y = edge_margin
         else:
             last_shelf = self.shelves[-1]
             new_y = round(last_shelf.y + last_shelf.height + isolation_gap, 4)
 
-        if new_y + placed_l <= self.tray.max_length + FLOAT_TOLERANCE:
-            new_shelf = _Shelf(y=new_y, height=placed_l, current_x=placed_w)
+        if (
+            new_y + placed_l <= max_usable_l + FLOAT_TOLERANCE
+            and edge_margin + placed_w <= max_usable_w + FLOAT_TOLERANCE
+        ):
+            new_shelf = _Shelf(
+                y=new_y,
+                height=placed_l,
+                current_x=round(edge_margin + placed_w, 4),
+            )
             self.shelves.append(new_shelf)
             self.tray.placements.append(
                 Placement(
                     part=part,
                     tray_id=self.tray.id,
-                    x=0.0,
-                    y=new_y,
+                    x=round(edge_margin, 4),
+                    y=round(new_y, 4),
                     placed_width=placed_w,
                     placed_length=placed_l,
                     orientation_label=orientation_label,
+                    shift_tray_id=self.tray.shift_tray_id,
                 )
             )
             return True
@@ -95,27 +113,37 @@ def _group_parts_by_time_window(parts: list[Part]) -> dict[tuple[str, int], list
     return dict(grouped)
 
 
-def _pack_group_shelf_first_fit(
+def _pack_shift_group(
     group_key: tuple[str, int],
     group_parts: list[Part],
-    start_tray_id: int,
-    isolation_gap: float,
+    isolation_gap: float = PART_ISOLATION_GAP,
+    edge_margin: float = EDGE_ISOLATION_MARGIN,
     allow_3d_rotation: bool = False,
     sort_decreasing: bool = False,
 ) -> tuple[list[Tray], list[Part]]:
-    ordered_parts = list(group_parts)
     if sort_decreasing:
-        ordered_parts.sort(
+        ordered_parts = sorted(
+            group_parts,
             key=lambda p: (
                 min(w * l for w, l, _ in p.get_valid_base_dimensions(allow_3d_rotation=allow_3d_rotation)),
                 p.weight,
             ),
             reverse=True,
         )
+    else:
+        ordered_parts = sorted(
+            group_parts,
+            key=lambda p: (
+                p.order_time or datetime.min,
+                p.name,
+                p.id,
+            ),
+        )
 
-    tray_states: list[_ShelfTrayState] = []
+    trays: list[Tray] = []
     unplaced: list[Part] = []
-    next_id = start_tray_id
+    shift_tray_id = 1
+    current_state: _ShelfTrayState | None = None
 
     for part in ordered_parts:
         if part.weight > MAX_TRAY_WEIGHT + FLOAT_TOLERANCE:
@@ -127,41 +155,57 @@ def _pack_group_shelf_first_fit(
             candidates = sorted(candidates, key=lambda item: (item[0] * item[1], min(item[0], item[1])))
 
         placed = False
-        for state in tray_states:
+        if current_state is not None:
             for w, l, label in candidates:
-                if state.try_place_part(part, w, l, label, isolation_gap):
+                if current_state.try_place_part(
+                    part=part,
+                    placed_w=w,
+                    placed_l=l,
+                    orientation_label=label,
+                    isolation_gap=isolation_gap,
+                    edge_margin=edge_margin,
+                ):
                     placed = True
                     break
-            if placed:
-                break
 
         if not placed:
             new_tray = Tray(
-                id=next_id,
+                id=shift_tray_id,
                 group_key=group_key,
                 max_width=TRAY_WIDTH,
                 max_length=TRAY_LENGTH,
                 max_weight=MAX_TRAY_WEIGHT,
+                shift_tray_id=shift_tray_id,
             )
-            next_id += 1
             new_state = _ShelfTrayState(tray=new_tray)
 
             for w, l, label in candidates:
-                if new_state.try_place_part(part, w, l, label, isolation_gap):
+                if new_state.try_place_part(
+                    part=part,
+                    placed_w=w,
+                    placed_l=l,
+                    orientation_label=label,
+                    isolation_gap=isolation_gap,
+                    edge_margin=edge_margin,
+                ):
                     placed = True
                     break
 
             if placed:
-                tray_states.append(new_state)
+                trays.append(new_tray)
+                shift_tray_id += 1
+                current_state = new_state
             else:
                 unplaced.append(part)
+                current_state = None
 
-    return [state.tray for state in tray_states], unplaced
+    return trays, unplaced
 
 
 def run_baseline(
     parts: list[Part],
-    isolation_gap: float = DEFAULT_ISOLATION_GAP,
+    isolation_gap: float = PART_ISOLATION_GAP,
+    edge_margin: float = EDGE_ISOLATION_MARGIN,
     allow_3d_rotation: bool = False,
     sort_decreasing: bool = False,
     algorithm_name: str | None = None,
@@ -178,20 +222,18 @@ def run_baseline(
     grouped = _group_parts_by_time_window(parts)
     all_trays: list[Tray] = []
     all_unplaced: list[Part] = []
-    next_tray_id = 1
 
     for group_key in sorted(grouped.keys()):
-        group_trays, group_unplaced = _pack_group_shelf_first_fit(
+        group_trays, group_unplaced = _pack_shift_group(
             group_key=group_key,
             group_parts=grouped[group_key],
-            start_tray_id=next_tray_id,
             isolation_gap=isolation_gap,
+            edge_margin=edge_margin,
             allow_3d_rotation=allow_3d_rotation,
             sort_decreasing=sort_decreasing,
         )
         all_trays.extend(group_trays)
         all_unplaced.extend(group_unplaced)
-        next_tray_id += len(group_trays)
 
     elapsed = time.perf_counter() - start_time
     return PlacementResult(

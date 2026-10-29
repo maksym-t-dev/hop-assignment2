@@ -16,7 +16,7 @@ from common.models import Part, PlacementResult
 from input.input_loader import load_details
 from input.validator_input import prepare
 from optimizer.adapter import run_optimizer
-from output.exporter import CSV_HEADERS, write_output_csv
+from output.exporter import write_output_csv
 from output.metrics import compare_results
 from validation.validator import _intervals_distance, validate_placement
 
@@ -117,10 +117,15 @@ def test_realistic_manufacturing_workload(tmp_path: Path) -> None:
     for csv_file, expected_count in ((opt_csv, 68), (base_csv, 68)):
         with csv_file.open(mode="r", encoding="utf-8-sig", newline="") as f:
             reader = csv.reader(f)
-            headers = next(reader)
-            assert headers == CSV_HEADERS
             rows = list(reader)
             assert len(rows) == expected_count
+            for row in rows:
+                assert len(row) == 5
+                tray_id, part_name, order_time, x, y = row
+                assert int(tray_id) >= 1
+                assert part_name != ""
+                assert float(x) >= 5.0
+                assert float(y) >= 5.0
 
 
 def test_physical_and_industrial_constraints_exhaustive() -> None:
@@ -279,49 +284,23 @@ def test_csv_export_roundtrip_verification(tmp_path: Path) -> None:
 
     with csv_file.open(mode="r", encoding="utf-8-sig", newline="") as f:
         reader = csv.reader(f)
-        headers = next(reader)
-        assert headers == CSV_HEADERS
         rows = list(reader)
 
     assert len(rows) == 68
 
-    parts_dict = {p.id: p for p in parts}
     for row in rows:
-        tray_id = int(row[0])
-        order_date = row[1]
-        half_day = int(row[2])
-        part_id = row[3]
-        part_name = row[4]
-        x = float(row[5])
-        y = float(row[6])
-        placed_width = float(row[7])
-        placed_length = float(row[8])
-        x_max = float(row[9])
-        y_max = float(row[10])
-        orientation = row[11]
-        weight = float(row[12])
-        orig_length = float(row[13])
-        orig_width = float(row[14])
-        orig_height = float(row[15])
-
+        assert len(row) == 5
+        tray_id_str, part_name, order_time, x_str, y_str = row
+        tray_id = int(tray_id_str)
         assert tray_id in range(1, 9)
-        assert part_id in parts_dict
-        part = parts_dict[part_id]
-
-        assert part.name == part_name
-        assert part.order_date == order_date
-        assert part.half_day == half_day
-        assert abs(part.weight - weight) <= FLOAT_TOLERANCE
-        assert abs(part.length - orig_length) <= FLOAT_TOLERANCE
-        assert abs(part.width - orig_width) <= FLOAT_TOLERANCE
-        assert abs(part.height - orig_height) <= FLOAT_TOLERANCE
-
-        assert x >= 0.0 and y >= 0.0
-        assert x_max <= 500.0 + FLOAT_TOLERANCE
-        assert y_max <= 500.0 + FLOAT_TOLERANCE
-        assert abs(x + placed_width - x_max) <= 1e-4
-        assert abs(y + placed_length - y_max) <= 1e-4
-        assert orientation != ""
+        x = float(x_str)
+        y = float(y_str)
+        assert x >= 5.0
+        assert y >= 5.0
+        assert x <= 500.0
+        assert y <= 500.0
+        assert part_name != ""
+        assert order_time != ""
 
 
 def test_main_pipeline_from_csv(tmp_path: Path) -> None:

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from common.config import (
     DEFAULT_ISOLATION_GAP,
+    EDGE_ISOLATION_MARGIN,
     FLOAT_TOLERANCE,
     MAX_TRAY_WEIGHT,
+    PART_ISOLATION_GAP,
     TRAY_LENGTH,
     TRAY_WIDTH,
 )
@@ -25,23 +27,32 @@ def _intervals_distance(a_min: float, a_max: float, b_min: float, b_max: float) 
     return -min(a_max - b_min, b_max - a_min)
 
 
-def _check_bounds(tray: Tray, errors: list[ValidationError]) -> None:
+def _check_bounds(
+    tray: Tray,
+    errors: list[ValidationError],
+    edge_margin: float = EDGE_ISOLATION_MARGIN,
+) -> None:
     max_w = tray.max_width if tray.max_width > 0 else TRAY_WIDTH
     max_l = tray.max_length if tray.max_length > 0 else TRAY_LENGTH
+    min_x = edge_margin
+    min_y = edge_margin
+    max_x = max_w - edge_margin
+    max_y = max_l - edge_margin
 
     for placement in tray.placements:
         part = placement.part
         if (
-            placement.x < -FLOAT_TOLERANCE
-            or placement.y < -FLOAT_TOLERANCE
-            or placement.x_max > max_w + FLOAT_TOLERANCE
-            or placement.y_max > max_l + FLOAT_TOLERANCE
+            placement.x < min_x - FLOAT_TOLERANCE
+            or placement.y < min_y - FLOAT_TOLERANCE
+            or placement.x_max > max_x + FLOAT_TOLERANCE
+            or placement.y_max > max_y + FLOAT_TOLERANCE
         ):
             errors.append(
                 ValidationError(
                     code="OUT_OF_BOUNDS",
                     message=(
-                        f"Part {part.id} exceeds tray boundaries ({max_w:.0f}x{max_l:.0f} cm): "
+                        f"Part {part.id} violates edge bounds "
+                        f"[{min_x:.1f}..{max_x:.1f}, {min_y:.1f}..{max_y:.1f} cm]: "
                         f"X=[{placement.x:.1f}..{placement.x_max:.1f}], "
                         f"Y=[{placement.y:.1f}..{placement.y_max:.1f}]"
                     ),
@@ -202,13 +213,14 @@ def _check_completeness(
 def validate_placement(
     result: PlacementResult,
     original_parts: list[Part] | None = None,
-    isolation_gap: float = DEFAULT_ISOLATION_GAP,
+    isolation_gap: float = PART_ISOLATION_GAP,
+    edge_margin: float = EDGE_ISOLATION_MARGIN,
 ) -> ValidationReport:
     errors: list[ValidationError] = []
     placed_count = sum(len(tray.placements) for tray in result.trays)
 
     for tray in result.trays:
-        _check_bounds(tray, errors)
+        _check_bounds(tray, errors, edge_margin=edge_margin)
         _check_weight_limit(tray, errors)
         _check_overlaps_and_isolation(tray, isolation_gap, errors)
         _check_group_consistency(tray, errors)

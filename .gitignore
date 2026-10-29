@@ -20,3 +20,4 @@ ENV/
 
 # Output generated artifacts
 # (Keep if needed or ignore intermediate CSV outputs)
+output_*.csv

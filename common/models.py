@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum
 
 from common.config import FLOAT_TOLERANCE, MAX_TRAY_WEIGHT, TRAY_LENGTH, TRAY_WIDTH
@@ -27,6 +28,45 @@ class Part:
     weight: float
     order_date: str
     half_day: int
+    order_time_str: str = ""
+    order_time: datetime | None = None
+
+    def __post_init__(self) -> None:
+        if not self.order_time_str and self.order_time is not None:
+            object.__setattr__(
+                self,
+                "order_time_str",
+                self.order_time.strftime("%Y-%m-%d %H:%M:%S"),
+            )
+        elif self.order_time_str and self.order_time is None:
+            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+                try:
+                    dt = datetime.strptime(self.order_time_str, fmt)
+                    object.__setattr__(self, "order_time", dt)
+                    break
+                except ValueError:
+                    pass
+
+        if not self.order_time_str and "@" in self.id and "#" in self.id:
+            try:
+                candidate = self.id.split("@", 1)[1].rsplit("#", 1)[0]
+                dt = datetime.strptime(candidate, "%Y-%m-%d %H:%M:%S")
+                object.__setattr__(self, "order_time_str", candidate)
+                if self.order_time is None:
+                    object.__setattr__(self, "order_time", dt)
+            except ValueError:
+                pass
+
+        if not self.order_time_str and self.order_date:
+            hour = 8 if self.half_day == 1 else 14
+            candidate = f"{self.order_date} {hour:02d}:00:00"
+            object.__setattr__(self, "order_time_str", candidate)
+            if self.order_time is None:
+                try:
+                    dt = datetime.strptime(candidate, "%Y-%m-%d %H:%M:%S")
+                    object.__setattr__(self, "order_time", dt)
+                except ValueError:
+                    pass
 
     @property
     def group_key(self) -> tuple[str, int]:
@@ -86,6 +126,11 @@ class Placement:
     placed_width: float
     placed_length: float
     orientation_label: str = "L-W (0 deg)"
+    shift_tray_id: int = 0
+
+    def __post_init__(self) -> None:
+        if self.shift_tray_id == 0:
+            self.shift_tray_id = self.tray_id
 
     @property
     def x_max(self) -> float:
@@ -108,6 +153,11 @@ class Tray:
     max_width: float = TRAY_WIDTH
     max_length: float = TRAY_LENGTH
     max_weight: float = MAX_TRAY_WEIGHT
+    shift_tray_id: int = 0
+
+    def __post_init__(self) -> None:
+        if self.shift_tray_id == 0:
+            self.shift_tray_id = self.id
 
     @property
     def total_weight(self) -> float:
