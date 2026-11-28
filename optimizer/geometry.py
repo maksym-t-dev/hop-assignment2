@@ -1,6 +1,7 @@
+from common.config import EDGE_ISOLATION_MARGIN, MAX_TRAY_WEIGHT, TRAY_WIDTH, TRAY_LENGTH
 
 def find_fitting_orientation(detail, free_width, free_length):
-    padding = 5
+    padding = EDGE_ISOLATION_MARGIN
     start_width = float(detail["width"])
     start_length = float(detail["length"])
     start_height = float(detail["height"])
@@ -10,7 +11,7 @@ def find_fitting_orientation(detail, free_width, free_length):
         (start_length, start_height),
     ]
     variants = []
-    for n in sizes:    
+    for n in sizes:
         required_width = n[0] + 2*padding
         required_length = n[1] + 2*padding
 
@@ -22,17 +23,17 @@ def find_fitting_orientation(detail, free_width, free_length):
         return None
     return min(variants, key=lambda sides: sides[0] * sides[1])
 
-def fits_weight(detail, cur_weight, max_weight =200):
+def fits_weight(detail, cur_weight, max_weight=MAX_TRAY_WEIGHT):
     weight = float(detail["weight"])
     return cur_weight + weight <= max_weight
 
 def fits_dimension(detail):
-    det_fit = find_fitting_orientation(detail, 500, 500)
+    det_fit = find_fitting_orientation(detail, TRAY_WIDTH, TRAY_LENGTH)
     return det_fit is not None
 
 def split_free_place(free_place, placed_width, placed_length):
-    taken_width = placed_width+10
-    taken_length = placed_length+10
+    taken_width = placed_width + 2 * EDGE_ISOLATION_MARGIN
+    taken_length = placed_length + 2 * EDGE_ISOLATION_MARGIN
 
     remaining = []
 

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime
+from math import isfinite
+from common.config import EDGE_ISOLATION_MARGIN, TRAY_WIDTH, TRAY_LENGTH
 from .geometry import find_fitting_orientation
 from .geometry import fits_weight
 from .geometry import split_free_place
@@ -11,13 +13,13 @@ def make_tray(number):
     free_places = [{
         "x": 0,
         "y": 0,
-        "width": 500,
-        "length": 500,
+        "width": TRAY_WIDTH,
+        "length": TRAY_LENGTH,
     }]
     placements = []
     tray = {
         "number": number,
-        "dimensions": [500, 500],
+        "dimensions": [TRAY_WIDTH, TRAY_LENGTH],
         "weight": 0,
         "free_places": free_places,
         "placements": placements,
@@ -44,7 +46,7 @@ def find_best_place(detail, free_places, cur_weight):
             best_place = place
             best_orientation = orientation
     if best_place is None:
-        return None   
+        return None
     return best_place, best_orientation
 
 
@@ -63,8 +65,8 @@ def locate_detail(detail, tray):
     if refresh is None:
         return None
     orientation = refresh[1]
-    x = refresh[0]["x"] + 5
-    y = refresh[0]["y"] + 5    
+    x = refresh[0]["x"] + EDGE_ISOLATION_MARGIN
+    y = refresh[0]["y"] + EDGE_ISOLATION_MARGIN
     weight = tray["weight"] + float(detail["weight"])
     cordintaion = {
         "x": x,
@@ -75,7 +77,7 @@ def locate_detail(detail, tray):
         "tray_number": tray["number"],
         "cordination": cordintaion,
         "orientation": orientation,
-        "weight": float(detail["weight"]), 
+        "weight": float(detail["weight"]),
     }
     tray["placements"].append(placement)
     tray["weight"] = weight
@@ -95,7 +97,7 @@ def _extract_shift(detail):
     group = detail.get("group")
     if group and not str(group).startswith("unplaced"):
         return str(group)
-    order_time = detail.get("order_time")
+    order_time = detail.get("order_time", detail.get("ordered_at"))
     if isinstance(order_time, datetime):
         period = "AM" if order_time.hour < 12 else "PM"
         return f"{order_time.date().isoformat()}_{period}"
@@ -109,50 +111,65 @@ def _extract_shift(detail):
     return None
 
 
-def place_trays(details):
+def _pack_ordered(details):
+    """Pack one time window without changing the supplied details."""
     trays = []
-    if not details:
-        return trays
+    remaining = list(details)
+    while remaining:
+        tray = make_tray(len(trays) + 1)
+        remaining = locate_in_tray(remaining, tray)
+        if not tray["placements"]:
+            raise RuntimeError("No placement progress for individually feasible parts")
+        trays.append(tray)
+    return trays
 
-    valid_details = [
-        d for d in details
-        if fits_dimension(d) and fits_weight(d, 0)
+
+def _chronological_key(detail):
+    value = detail.get("order_time", detail.get("ordered_at"))
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value or "")
+
+
+def _best_group_packing(details):
+    """Try deterministic greedy orders; preserve the original order as a candidate."""
+    def dimensions(detail):
+        return sorted(float(detail[key]) for key in ("length", "width", "height"))
+
+    orders = [
+        list(details),
+        sorted(details, key=lambda d: dimensions(d)[0] * dimensions(d)[1], reverse=True),
+        sorted(details, key=lambda d: float(d["weight"]), reverse=True),
+        sorted(details, key=lambda d: dimensions(d)[-1], reverse=True),
+        sorted(details, key=_chronological_key),
     ]
-    if not valid_details:
-        return trays
+    best = None
+    for ordered in orders:
+        candidate = _pack_ordered(ordered)
+        # The input-order candidate wins ties; no larger footprints are rewarded.
+        if best is None or len(candidate) < len(best):
+            best = candidate
+    return best
 
+
+def place_trays(details):
+    """Optimize each shift independently; impossible parts are reported by the adapter.
+
+    The public list-of-trays format is preserved. Each shift starts numbering at 1.
+    Multiple deterministic greedy runs improve tray count without claiming a
+    globally optimal solution.
+    """
     shift_groups = {}
-    for d in valid_details:
-        s = _extract_shift(d)
-        if s not in shift_groups:
-            shift_groups[s] = []
-        shift_groups[s].append(d)
+    for detail in details:
+        values = [float(detail[key]) for key in ("length", "width", "height", "weight")]
+        if not all(isfinite(value) and value > 0 for value in values):
+            raise ValueError("Part dimensions and weight must be finite and positive", detail.get("order_id"))
+        if not fits_dimension(detail) or not fits_weight(detail, 0):
+            continue
+        shift = _extract_shift(detail)
+        shift_groups.setdefault(shift, []).append(detail)
 
-    distinct_shifts = {s for s in shift_groups if s is not None}
-    if len(distinct_shifts) > 1:
-        sorted_keys = sorted(
-            shift_groups.keys(),
-            key=lambda k: ("" if k is None else str(k))
-        )
-        n = 1
-        for s in sorted_keys:
-            remaining = list(shift_groups[s])
-            while remaining:
-                tray = make_tray(n)
-                remaining = locate_in_tray(remaining, tray)
-                if not tray["placements"] and remaining:
-                    return None
-                trays.append(tray)
-                n += 1
-        return trays
-    else:
-        n = 1
-        remaining = list(valid_details)
-        while remaining:
-            tray = make_tray(n)
-            remaining = locate_in_tray(remaining, tray)
-            if not tray["placements"] and remaining:
-                return None
-            trays.append(tray)
-            n += 1
-        return trays
+    trays = []
+    for shift in sorted(shift_groups, key=lambda value: str(value or "")):
+        trays.extend(_best_group_packing(shift_groups[shift]))
+    return trays
