@@ -4,6 +4,7 @@ import csv
 from pathlib import Path
 
 from common.models import PlacementResult
+from validation.validator import validate_placement
 
 CSV_HEADERS: list[str] = [
     "tray_id",
@@ -23,6 +24,9 @@ def format_coordinate(value: float) -> str:
 
 
 def write_output_csv(file_path: str | Path, result: PlacementResult) -> bool:
+    report = validate_placement(result)
+    if not report.is_valid:
+        raise ValueError("Cannot export invalid placement: " + report.summary())
     output_path = Path(file_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 

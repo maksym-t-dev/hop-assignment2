@@ -31,10 +31,10 @@ def _detect_has_header(path: Path) -> bool:
 def resolve_default_input_path() -> Path:
     if len(sys.argv) > 1:
         return Path(sys.argv[1])
-    candidate = Path("data/a2v3.csv")
+    candidate = Path(__file__).resolve().parent / "data/a2v3.csv"
     if candidate.exists():
         return candidate
-    return Path("data/sample_orders.csv")
+    return Path(__file__).resolve().parent / "data/sample_orders.csv"
 
 
 def main() -> None:
@@ -59,16 +59,16 @@ def main() -> None:
     shifts_summary = ", ".join(f"{k}: {len(v)}" for k, v in grouped_details.items())
     print(f"    Shift groups prepared: {shifts_summary}")
 
-    print("\n[2] Running Participant 2 Optimizer (3D)...")
+    print("\n[2] Running Multi-start Guillotine + Shelf (3D)...")
     opt_result, parts = run_optimizer(grouped_details)
     print(f"    Optimization completed: {len(opt_result.trays)} trays generated for {len(parts)} parts")
 
-    print("\n[3] Running Participant 3 Baseline Shelf First-Fit (2D)...")
+    print("\n[3] Running Participant 3 Baseline Shelf First-Fit (3D)...")
     baseline_result = run_baseline(
         parts,
-        allow_3d_rotation=False,
+        allow_3d_rotation=True,
         sort_decreasing=False,
-        algorithm_name="Baseline Shelf First-Fit (2D)",
+        algorithm_name="Baseline Shelf First-Fit (3D)",
     )
     print(f"    Baseline completed: {len(baseline_result.trays)} trays generated")
 
@@ -87,6 +87,9 @@ def main() -> None:
     print("\n[6] Comparing Baseline vs Participant 2 Optimizer:")
     comparison_report = compare_results(baseline_result, opt_result, original_parts=parts)
     print(format_comparison_table(comparison_report))
+
+    if not opt_report.is_valid or not baseline_report.is_valid:
+        raise ValueError("Placement validation failed; CSV export cancelled. See reports above.")
 
     baseline_csv = "output_baseline.csv"
     opt_csv = "output_optimized.csv"

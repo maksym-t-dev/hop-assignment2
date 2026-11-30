@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from math import isfinite
+
 from common.config import (
     DEFAULT_ISOLATION_GAP,
     EDGE_ISOLATION_MARGIN,
@@ -220,6 +222,17 @@ def validate_placement(
     placed_count = sum(len(tray.placements) for tray in result.trays)
 
     for tray in result.trays:
+        invalid_geometry = any(
+            not all(isfinite(v) for v in (p.x, p.y, p.placed_width, p.placed_length))
+            or p.placed_width <= 0 or p.placed_length <= 0
+            for p in tray.placements
+        )
+        if invalid_geometry:
+            errors.append(ValidationError(
+                code="INVALID_GEOMETRY", message="Nonfinite coordinates or invalid footprint",
+                tray_id=tray.id,
+            ))
+            continue
         _check_bounds(tray, errors, edge_margin=edge_margin)
         _check_weight_limit(tray, errors)
         _check_overlaps_and_isolation(tray, isolation_gap, errors)

@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
+from math import isfinite
 
 from common.config import FLOAT_TOLERANCE, MAX_TRAY_WEIGHT, TRAY_LENGTH, TRAY_WIDTH
 
@@ -32,6 +33,12 @@ class Part:
     order_time: datetime | None = None
 
     def __post_init__(self) -> None:
+        if not all(isfinite(value) and value > 0 for value in (
+            self.length, self.width, self.height, self.weight
+        )):
+            raise ValueError("Part dimensions and weight must be finite and positive")
+        if self.half_day not in (1, 2):
+            raise ValueError("half_day must be 1 or 2")
         if not self.order_time_str and self.order_time is not None:
             object.__setattr__(
                 self,

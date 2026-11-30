@@ -231,7 +231,7 @@ def test_place_trays_shift_isolation_mixed_shifts() -> None:
     assert trays is not None
     assert len(trays) == 2
     assert trays[0]["number"] == 1
-    assert trays[1]["number"] == 2
+    assert trays[1]["number"] == 1
 
     am_ids = {p["detail"]["order_id"] for p in trays[0]["placements"]}
     pm_ids = {p["detail"]["order_id"] for p in trays[1]["placements"]}

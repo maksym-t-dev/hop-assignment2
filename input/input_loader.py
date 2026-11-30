@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import math
 from datetime import datetime
 from pathlib import Path
 
@@ -20,7 +21,7 @@ def _parse_dimensions(raw: str, lineno: int) -> tuple[float, float, float]:
         l, w, h = (float(p) for p in parts)
     except ValueError:
         raise LoadError(f"line {lineno}: non-numeric dimension in {raw!r}")
-    if min(l, w, h) <= 0:
+    if not all(math.isfinite(v) and v > 0 for v in (l, w, h)):
         raise LoadError(f"line {lineno}: dimensions must be > 0: {raw!r}")
     return l, w, h
 
@@ -41,8 +42,8 @@ def _parse_datetime(raw: str, lineno: int) -> datetime:
 
 
 def _is_header_row(row: list[str]) -> bool:
-    if len(row) < 5:
-        return True
+    if not row:
+        return False
     first = row[0].strip().lower()
     common_headers = {
         "part", "part_name", "part name", "name", "id", "order_id", "dimensions",
@@ -50,25 +51,7 @@ def _is_header_row(row: list[str]) -> bool:
     }
     if first in common_headers:
         return True
-    second = row[1].strip().lower()
-    if second in common_headers or "x" not in second:
-        return True
-    try:
-        dims = second.split("x")
-        if len(dims) != 3 or not all(float(x) > 0 for x in dims):
-            return True
-    except ValueError:
-        return True
-    try:
-        if float(row[2].strip()) <= 0:
-            return True
-    except ValueError:
-        return True
-    try:
-        if int(row[3].strip()) <= 0:
-            return True
-    except ValueError:
-        return True
+
     return False
 
 
@@ -83,7 +66,7 @@ def load_details(path: str | Path, *, has_header: bool = False) -> list[dict]:
     details: list[dict] = []
     counter = 0
 
-    with path.open(newline="", encoding="utf-8") as f:
+    with path.open(newline="", encoding="utf-8-sig") as f:
         reader = csv.reader(f, skipinitialspace=True)
         is_first_row = True
         for lineno, row in enumerate(reader, start=1):
@@ -107,7 +90,7 @@ def load_details(path: str | Path, *, has_header: bool = False) -> list[dict]:
                 weight = float(weight_raw)
             except ValueError:
                 raise LoadError(f"line {lineno}: bad weight {weight_raw!r}")
-            if weight <= 0:
+            if not math.isfinite(weight) or weight <= 0:
                 raise LoadError(f"line {lineno}: weight must be > 0")
             try:
                 qty = int(qty_raw)
