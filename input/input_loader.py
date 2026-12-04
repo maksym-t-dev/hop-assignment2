@@ -3,10 +3,22 @@ from __future__ import annotations
 
 import csv
 import math
+import re
 from datetime import datetime
 from pathlib import Path
 
 DATETIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+SUPPORTED_DATETIME_FORMATS: tuple[str, ...] = (
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%d %H:%M",
+    "%Y-%m-%dT%H:%M:%S",
+    "%Y-%m-%dT%H:%M",
+    "%Y-%m-%d %H:%M:%S.%f",
+    "%Y-%m-%dT%H:%M:%S.%f",
+)
+
+_INTEGER_RE = re.compile(r"[+-]?\d+")
 
 
 class LoadError(ValueError):
@@ -14,6 +26,7 @@ class LoadError(ValueError):
 
 
 def _parse_dimensions(raw: str, lineno: int) -> tuple[float, float, float]:
+    """Parse 'LxWxH' positive finite dimensions in centimeters."""
     parts = raw.strip().lower().split("x")
     if len(parts) != 3:
         raise LoadError(f"line {lineno}: expected 'LxWxH', got {raw!r}")
@@ -27,32 +40,106 @@ def _parse_dimensions(raw: str, lineno: int) -> tuple[float, float, float]:
 
 
 def _parse_datetime(raw: str, lineno: int) -> datetime:
+    """Parse a naive local timestamp containing both date and time."""
     cleaned = raw.strip()
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+    normalized = (
+        f"{cleaned[:10]}T{cleaned[11:]}"
+        if len(cleaned) > 10 and cleaned[10] == "t"
+        else cleaned
+    )
+    for fmt in SUPPORTED_DATETIME_FORMATS:
         try:
-            return datetime.strptime(cleaned, fmt)
+            return datetime.strptime(normalized, fmt)
         except ValueError:
             pass
+
     try:
-        return datetime.fromisoformat(cleaned)
+        iso_dt = datetime.fromisoformat(cleaned)
     except ValueError:
-        raise LoadError(
-            f"line {lineno}: bad datetime {raw!r}, expected '%Y-%m-%d %H:%M:%S' or '%Y-%m-%d %H:%M'"
-        )
+        iso_dt = None
+
+    if iso_dt is not None:
+        if iso_dt.tzinfo is not None:
+            raise LoadError(
+                f"line {lineno}: timezone-aware datetime is not supported: {raw!r}"
+            )
+        if not any(sep in cleaned for sep in (" ", "T", "t")) or ":" not in cleaned:
+            raise LoadError(
+                f"line {lineno}: missing time in datetime {raw!r}, "
+                "expected '%Y-%m-%d %H:%M:%S' or '%Y-%m-%d %H:%M'"
+            )
+
+    raise LoadError(
+        f"line {lineno}: bad datetime {raw!r}, expected '%Y-%m-%d %H:%M:%S' or '%Y-%m-%d %H:%M'"
+    )
+
+
+def _can_parse_dimensions(raw: str) -> bool:
+    try:
+        _parse_dimensions(raw, 0)
+        return True
+    except LoadError:
+        return False
+
+
+def _can_parse_float_token(raw: str) -> bool:
+    try:
+        float(raw.strip())
+        return True
+    except ValueError:
+        return False
+
+
+def _can_parse_int_token(raw: str) -> bool:
+    return bool(_INTEGER_RE.fullmatch(raw.strip()))
+
+
+def _can_parse_datetime(raw: str) -> bool:
+    try:
+        _parse_datetime(raw, 0)
+        return True
+    except LoadError:
+        return False
+
+
+def _is_valid_data_row(row: list[str]) -> bool:
+    """Return True if all 5 fields parse as a complete valid order record."""
+    if len(row) != 5:
+        return False
+    name, dims_raw, weight_raw, qty_raw, dt_raw = (c.strip() for c in row)
+    if not name or not _can_parse_dimensions(dims_raw) or not _can_parse_datetime(dt_raw):
+        return False
+    if not _can_parse_float_token(weight_raw) or not _can_parse_int_token(qty_raw):
+        return False
+    weight = float(weight_raw)
+    qty = int(qty_raw)
+    return math.isfinite(weight) and weight > 0 and qty > 0
 
 
 def _is_header_row(row: list[str]) -> bool:
-    if not row:
-        return False
-    first = row[0].strip().lower()
-    common_headers = {
-        "part", "part_name", "part name", "name", "id", "order_id", "dimensions",
-        "dimension", "weight", "quantity", "qty", "date_time", "datetime", "order_time"
-    }
-    if first in common_headers:
-        return True
+    """Detect a 5-column header row in any language without dropping data rows.
 
-    return False
+    A first row is treated as a header only if it has exactly 5 non-empty labels
+    (at least 3 containing letters) and none of columns 2..5 parse as dimensions,
+    numeric weight, integer quantity, or a valid timestamp.
+    """
+    if len(row) != 5:
+        return False
+    cells = [c.strip() for c in row]
+    if any(not cell for cell in cells):
+        return False
+    if sum(any(ch.isalpha() for ch in cell) for cell in cells) < 3:
+        return False
+
+    _, dims_raw, weight_raw, qty_raw, dt_raw = cells
+    if (
+        _can_parse_dimensions(dims_raw)
+        or _can_parse_float_token(weight_raw)
+        or _can_parse_int_token(qty_raw)
+        or _can_parse_datetime(dt_raw)
+    ):
+        return False
+    return True
 
 
 def load_details(path: str | Path, *, has_header: bool = False) -> list[dict]:
@@ -74,7 +161,7 @@ def load_details(path: str | Path, *, has_header: bool = False) -> list[dict]:
                 continue
             if is_first_row:
                 is_first_row = False
-                if has_header or _is_header_row(row):
+                if (has_header and not _is_valid_data_row(row)) or _is_header_row(row):
                     continue
             if len(row) != 5:
                 raise LoadError(
@@ -92,10 +179,9 @@ def load_details(path: str | Path, *, has_header: bool = False) -> list[dict]:
                 raise LoadError(f"line {lineno}: bad weight {weight_raw!r}")
             if not math.isfinite(weight) or weight <= 0:
                 raise LoadError(f"line {lineno}: weight must be > 0")
-            try:
-                qty = int(qty_raw)
-            except ValueError:
+            if not _INTEGER_RE.fullmatch(qty_raw):
                 raise LoadError(f"line {lineno}: bad quantity {qty_raw!r}")
+            qty = int(qty_raw)
             if qty <= 0:
                 raise LoadError(f"line {lineno}: quantity must be > 0")
 
